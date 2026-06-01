@@ -101,7 +101,7 @@ This will:
 
 NetWatch Pro is free and open source. If it saves you time, consider buying me a coffee!
 
-[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Support-yellow)](https://buymeacoffee.com/netwatchpro)
+[![Buy Me A Coffee](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://buymeacoffee.com/netwatchpro)
 
 ## Contributing
 
