@@ -1,0 +1,38 @@
+/* frontend/src/fonts.css
+ *
+ * OPTIONAL: Self-hosted JetBrains Mono for fully air-gapped deployments.
+ *
+ * HOW TO USE:
+ *   1. Download JetBrains Mono from https://www.jetbrains.com/lp/mono/
+ *      (free, OFL license — safe to bundle)
+ *   2. Copy the .woff2 files into frontend/src/fonts/
+ *   3. Add `import './fonts.css'` at the top of main.jsx
+ *
+ * The font files are NOT included in this repo to keep it lightweight.
+ * Without them the UI falls back to Fira Code → Cascadia Code → Consolas,
+ * which look nearly identical and are pre-installed on Windows.
+ */
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('./fonts/JetBrainsMono-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('./fonts/JetBrainsMono-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('./fonts/JetBrainsMono-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
