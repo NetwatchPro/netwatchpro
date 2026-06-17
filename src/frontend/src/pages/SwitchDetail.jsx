@@ -1427,22 +1427,14 @@ export default function SwitchDetail({ forcedDeviceId, deviceId: propDeviceId, o
     return () => clearInterval(pollRef.current)
   }, [device?.id])
 
-  async function fetchSparklines(deviceId, interfaces) {
-    const upPorts = (interfaces||[])
-      .filter(i => i.link_state === 'up' && i.type === 'system')
-      .slice(0, 20).map(i => i.name)
-    if (!upPorts.length) return
-    const results = {}
-    await Promise.all(upPorts.map(async port => {
-      try {
-        const r = await fetch(
-          `/api/switches/${deviceId}/port-history?port=${encodeURIComponent(port)}&hours=1`,
-          {headers: authHeaders()})
-        const d = await r.json()
-        if (d.points && d.points.length > 1) results[port] = d.points
-      } catch(e) {}
-    }))
-    setSparkData(results)
+  async function fetchSparklines(deviceId) {
+    try {
+      const r = await fetch(`/api/switches/${deviceId}/port-history-batch?hours=1`,
+                            {headers: authHeaders()})
+      if (!r.ok) return
+      const d = await r.json()
+      setSparkData(d.ports || {})
+    } catch(e) {}
   }
 
   async function fetchData(deviceId) {
@@ -1457,7 +1449,7 @@ export default function SwitchDetail({ forcedDeviceId, deviceId: propDeviceId, o
         const d = await r.json()
         setData(d)
         if (d.error) setError(d.error)
-        fetchSparklines(deviceId, d.interfaces || [])
+        fetchSparklines(deviceId)
       }
     } catch(e) { setError(String(e)) }
     setLoading(false)

@@ -15,7 +15,7 @@ Session lifecycle:
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Optional, Any
 
 logger = logging.getLogger(__name__)
@@ -175,7 +175,7 @@ class CollectorManager:
                 return None
             try:
                 data = await poll_switch(aoscx_session)
-                data['polled_at'] = datetime.utcnow().isoformat()
+                data['polled_at'] = datetime.now(timezone.utc).isoformat()
                 self._cache[device_id] = data
                 await self._update_device_status(device_id, 'up', data)
                 await self._store_port_stats(device_id, data)
@@ -191,7 +191,7 @@ class CollectorManager:
             try:
                 data = await SNMPCollector().poll(device)
                 if data:
-                    data['polled_at'] = datetime.utcnow().isoformat()
+                    data['polled_at'] = datetime.now(timezone.utc).isoformat()
                     self._cache[device_id] = data
                     await self._update_device_status(device_id, 'up', data)
                 return data
@@ -208,7 +208,7 @@ class CollectorManager:
                 dev = await session.get(Device, device_id)
                 if dev:
                     dev.status    = status
-                    dev.last_seen = datetime.utcnow()
+                    dev.last_seen = datetime.now(timezone.utc)
                     sys_info = data.get('system', {})
                     if not dev.model and sys_info.get('platform'):
                         dev.model = sys_info['platform']
@@ -255,14 +255,18 @@ class CollectorManager:
             return
         ts = time.time()
         cutoff = ts - (25 * 3600)  # 25 hours
+        # Purge at most once per hour (not on every poll of every device)
+        do_purge = ts - getattr(self, "_last_ps_purge", 0) > 3600
+        if do_purge:
+            self._last_ps_purge = ts
         try:
             from sqlalchemy import text
             async with self.db() as session:
-                # Purge old data
-                await session.execute(
-                    text("DELETE FROM port_stats WHERE device_id=:did AND ts < :cutoff"),
-                    {"did": device_id, "cutoff": cutoff}
-                )
+                if do_purge:
+                    await session.execute(
+                        text("DELETE FROM port_stats WHERE ts < :cutoff"),
+                        {"cutoff": cutoff}
+                    )
                 # Insert new snapshots for physical ports only
                 for iface in interfaces:
                     if iface.get("type") not in ("system", "lag"):
@@ -280,7 +284,7 @@ class CollectorManager:
                     ))
                 await session.commit()
         except Exception as e:
-            logger.debug(f"port_stats store error: {e}")
+            logger.warning(f"port_stats store error: {e}")
 
     async def shutdown(self):
 

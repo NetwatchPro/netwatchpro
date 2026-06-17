@@ -334,6 +334,11 @@ def _migrate_port_stats(conn):
             ))
             conn.execute(_sa.text("CREATE INDEX ix_ps_dev ON port_stats(device_id)"))
             conn.execute(_sa.text("CREATE INDEX ix_ps_ts ON port_stats(ts)"))
+        # Composite index for the hot query (device + port + time range).
+        # IF NOT EXISTS so it also gets added to existing installs.
+        conn.execute(_sa.text(
+            "CREATE INDEX IF NOT EXISTS ix_ps_dev_port_ts "
+            "ON port_stats(device_id, port_name, ts)"))
     except Exception as e:
         import logging; logging.getLogger(__name__).warning(f"port_stats migration: {e}")
 

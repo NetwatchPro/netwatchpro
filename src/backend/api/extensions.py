@@ -150,7 +150,7 @@ async def diagnose_device(device_id: int, db: AsyncSession = Depends(get_db)):
 
 
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 BACKUP_DIR = Path(os.environ.get('PROGRAMDATA', 'C:/ProgramData')) / 'NetWatch Pro' / 'backups'
@@ -773,7 +773,7 @@ async def _run_device_ping(device_id: int, ip: str, hostname: str, db_factory):
                     dev = await session.get(Device, device_id)
                     if dev and dev.status != "up":
                         dev.status = "up"
-                        dev.last_seen = datetime.utcnow()
+                        dev.last_seen = datetime.now(timezone.utc)
                         await session.commit()
             else:
                 failed_checks += 1
@@ -940,7 +940,7 @@ async def get_alerts(
                      if v.get("ping_enabled") or v.get("port_alerts")]
     if not monitored_ids:
         return []
-    cutoff = datetime.utcnow() - timedelta(days=30)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=30)
     q = select(Alert, Device.hostname).join(
         Device, Alert.device_id == Device.id, isouter=True
     ).where(
@@ -994,7 +994,7 @@ async def acknowledge_alert(alert_id: int, db: AsyncSession = Depends(get_db)):
     if not alert:
         raise HTTPException(404, "Alert not found")
     alert.state = 'acknowledged'
-    alert.ack_at = datetime.utcnow()
+    alert.ack_at = datetime.now(timezone.utc)
     await db.commit()
     return {"ok": True}
 
@@ -1007,7 +1007,7 @@ async def resolve_alert(alert_id: int, db: AsyncSession = Depends(get_db)):
     if not alert:
         raise HTTPException(404, "Alert not found")
     alert.state = 'resolved'
-    alert.resolved_at = datetime.utcnow()
+    alert.resolved_at = datetime.now(timezone.utc)
     await db.commit()
     return {"ok": True}
 
@@ -1019,7 +1019,7 @@ async def resolve_all_alerts(db: AsyncSession = Depends(get_db)):
     from datetime import datetime
     await db.execute(
         update(Alert).where(Alert.state == 'open').values(
-            state='resolved', resolved_at=datetime.utcnow()
+            state='resolved', resolved_at=datetime.now(timezone.utc)
         )
     )
     await db.commit()
@@ -1510,27 +1510,52 @@ async def port_history(device_id: int, port: str = "", hours: int = 1,
         return {"port": port, "points": points}
 
     else:
-        # Top talkers — avg Mbps per port over the time window
+        # Top talkers — avg Mbps per port over the window.
+        # Uses the FIRST and LAST sample by timestamp (not MIN/MAX of the
+        # counter values, which produces garbage if counters reset mid-window
+        # e.g. after a switch reboot).
         rows = await db.execute(
-            text("SELECT port_name, MIN(ts) as t0, MAX(ts) as t1, "
-                 "MIN(rx_bytes) as rx0, MAX(rx_bytes) as rx1, "
-                 "MIN(tx_bytes) as tx0, MAX(tx_bytes) as tx1 "
-                 "FROM port_stats WHERE device_id=:did AND ts>=:cutoff "
-                 "GROUP BY port_name"),
+            text(
+                "SELECT port_name, rx_bytes, tx_bytes, ts, rn_a, rn_d FROM ("
+                "  SELECT port_name, rx_bytes, tx_bytes, ts,"
+                "    ROW_NUMBER() OVER (PARTITION BY port_name ORDER BY ts ASC)  AS rn_a,"
+                "    ROW_NUMBER() OVER (PARTITION BY port_name ORDER BY ts DESC) AS rn_d"
+                "  FROM port_stats WHERE device_id=:did AND ts>=:cutoff"
+                ") WHERE rn_a = 1 OR rn_d = 1"
+            ),
             {"did": device_id, "cutoff": cutoff}
         )
         rows = rows.fetchall()
-        talkers = []
+        first, last = {}, {}
         for r in rows:
-            dt = r.t1 - r.t0
+            if r.rn_a == 1:
+                first[r.port_name] = r
+            if r.rn_d == 1:
+                last[r.port_name] = r
+
+        talkers = []
+        for port, f in first.items():
+            l = last.get(port)
+            if not l:
+                continue
+            dt = l.ts - f.ts
             if dt <= 0:
                 continue
-            rx_mbps = max(0, (r.rx1 - r.rx0) * 8 / dt / 1_000_000)
-            tx_mbps = max(0, (r.tx1 - r.tx0) * 8 / dt / 1_000_000)
+            d_rx = l.rx_bytes - f.rx_bytes
+            d_tx = l.tx_bytes - f.tx_bytes
+            # Counter reset mid-window (reboot/clear): last < first.
+            # The last sample IS the bytes accumulated since the reset,
+            # so use it as the delta rather than producing a huge negative.
+            if d_rx < 0:
+                d_rx = l.rx_bytes
+            if d_tx < 0:
+                d_tx = l.tx_bytes
+            rx_mbps = d_rx * 8 / dt / 1_000_000
+            tx_mbps = d_tx * 8 / dt / 1_000_000
             talkers.append({
-                "port":     r.port_name,
-                "rx_mbps":  round(rx_mbps, 3),
-                "tx_mbps":  round(tx_mbps, 3),
+                "port":       port,
+                "rx_mbps":    round(rx_mbps, 3),
+                "tx_mbps":    round(tx_mbps, 3),
                 "total_mbps": round(rx_mbps + tx_mbps, 3),
             })
         talkers.sort(key=lambda x: x["total_mbps"], reverse=True)
@@ -1543,6 +1568,43 @@ async def cert_info():
     """Return TLS certificate details."""
     from backend.ssl_cert import get_cert_info
     return get_cert_info()
+
+
+@router.get("/api/switches/{device_id}/port-history-batch")
+async def port_history_batch(device_id: int, hours: int = 1,
+                             db: AsyncSession = Depends(get_db)):
+    """
+    Time-series Mbps for ALL ports in one response: {port: [{ts, rx_mbps, tx_mbps}]}.
+    Replaces N separate /port-history calls from the sparkline fetch.
+    """
+    from sqlalchemy import text
+    import time
+
+    cutoff = time.time() - (hours * 3600)
+    rows = await db.execute(
+        text("SELECT port_name, ts, rx_bytes, tx_bytes FROM port_stats "
+             "WHERE device_id=:did AND ts>=:cutoff "
+             "ORDER BY port_name, ts ASC"),
+        {"did": device_id, "cutoff": cutoff}
+    )
+    rows = rows.fetchall()
+
+    result: dict = {}
+    prev = None
+    for r in rows:
+        if prev is not None and prev.port_name == r.port_name:
+            dt = r.ts - prev.ts
+            if dt > 0:
+                rx_mbps = max(0, (r.rx_bytes - prev.rx_bytes) * 8 / dt / 1_000_000)
+                tx_mbps = max(0, (r.tx_bytes - prev.tx_bytes) * 8 / dt / 1_000_000)
+                result.setdefault(r.port_name, []).append({
+                    "ts":      int(r.ts * 1000),
+                    "rx_mbps": round(rx_mbps, 3),
+                    "tx_mbps": round(tx_mbps, 3),
+                })
+        prev = r
+    # Drop ports with fewer than 2 rate points (matches old behavior)
+    return {"ports": {k: v for k, v in result.items() if len(v) > 1}}
 
 
 def create_extensions(app, aoscx_collector=None, db_factory=None, **kwargs):

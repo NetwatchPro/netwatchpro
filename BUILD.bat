@@ -321,7 +321,7 @@ echo [5/8] Copying extras...
 copy "%ASSETS%\icon.ico"  "%DIST%\NetWatchPro\icon.ico"    >nul
 copy "%SRC%\.env.example" "%DIST%\NetWatchPro\.env.example" >nul
 copy "%SRC%\README.md"    "%DIST%\NetWatchPro\README.md"    >nul
-copy "%ROOT%\LICENSE.txt" "%DIST%\NetWatchPro\LICENSE.txt"  >nul
+copy "%ROOT%\LICENSE" "%DIST%\NetWatchPro\LICENSE"  >nul
 echo.
 
 :: ---- NSIS ----
@@ -332,7 +332,7 @@ if not exist "%DIST%" mkdir "%DIST%"
     /DDIST_DIR="%DIST%\NetWatchPro" ^
     /DOUTPUT_EXE="%DIST%\NetWatchPro_Setup.exe" ^
     /DASSETS_DIR="%ASSETS%" ^
-    /DLICENSE_FILE="%ROOT%\LICENSE.txt" ^
+    /DLICENSE_FILE="%ROOT%\LICENSE" ^
     "%SRC%\installer\netwatch.nsi"
 
 if %errorlevel% neq 0 ( echo ERROR: NSIS compile failed & pause & exit /b 1 )

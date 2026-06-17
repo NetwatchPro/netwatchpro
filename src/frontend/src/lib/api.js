@@ -76,7 +76,8 @@ export const api = {
 
 // ── WebSocket manager ─────────────────────────────────────────────────────────
 
-const WS_URL = import.meta.env.VITE_WS_URL || `ws://${location.host}/ws`
+const _wsProto = location.protocol === 'https:' ? 'wss' : 'ws'
+const WS_URL = import.meta.env.VITE_WS_URL || `${_wsProto}://${location.host}/ws`
 
 class WSManager {
   constructor() {
@@ -89,7 +90,8 @@ class WSManager {
   connect() {
     if (this._ws?.readyState === WebSocket.OPEN) return
     try {
-      this._ws = new WebSocket(WS_URL)
+      const _tok = localStorage.getItem('nw_token') || ''
+      this._ws = new WebSocket(WS_URL + '?token=' + encodeURIComponent(_tok))
       this._ws.onopen    = () => { this._alive = true; this._reconnectDelay = 2000 }
       this._ws.onmessage = e => {
         try {

@@ -11,7 +11,7 @@ import json
 import logging
 import os
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -72,7 +72,7 @@ def ensure_default_admin():
             'password_hash':  pw_hash,
             'role':           'admin',
             'must_change_pw': True,
-            'created':        datetime.utcnow().isoformat(),
+            'created':        datetime.now(timezone.utc).isoformat(),
         }
         _save_users(users)
         logger.info("Created default admin/password user")
@@ -95,8 +95,8 @@ def create_token(username: str, role: str) -> str:
     payload = {
         'sub':  username,
         'role': role,
-        'exp':  datetime.utcnow() + timedelta(hours=JWT_EXPIRY_H),
-        'iat':  datetime.utcnow(),
+        'exp':  datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRY_H),
+        'iat':  datetime.now(timezone.utc),
     }
     return jwt.encode(payload, _get_jwt_secret(), algorithm=JWT_ALGORITHM)
 
@@ -133,7 +133,14 @@ def get_current_user(
     payload = decode_token(credentials.credentials)
     if not payload:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
-    return {'username': payload['sub'], 'role': payload['role']}
+    # Verify the account still exists — otherwise a deleted user's token
+    # would keep working until it expires. Role comes from the live user
+    # record so role changes also take effect immediately.
+    users = _load_users()
+    u = users.get(payload['sub'])
+    if not u:
+        raise HTTPException(status_code=401, detail="Account no longer exists")
+    return {'username': payload['sub'], 'role': u.get('role', payload.get('role', 'readonly'))}
 
 
 def require_admin(user: dict = Depends(get_current_user)) -> dict:
@@ -170,8 +177,13 @@ def _check_rate_limit(ip: str, username: str) -> tuple:
     _attempts_by_ip[ip][:] = [t for t in _attempts_by_ip[ip] if now - t < LOGIN_WINDOW_SECS]
     _attempts_by_user[username][:] = [t for t in _attempts_by_user[username] if now - t < LOGIN_WINDOW_SECS]
 
-    # Check per-username limit (targeted attack)
-    if len(_attempts_by_user[username]) >= MAX_ATTEMPTS_PER_USER:
+    # Check per-username limit (targeted attack).
+    # Only enforced against IPs that have recent failures themselves —
+    # otherwise anyone could deliberately lock out "admin" with 5 bad
+    # guesses and deny the real admin access (lockout DoS). A legitimate
+    # user on a clean IP can still log in; the attacker's IP stays blocked.
+    if (len(_attempts_by_user[username]) >= MAX_ATTEMPTS_PER_USER
+            and len(_attempts_by_ip[ip]) > 0):
         oldest = min(_attempts_by_user[username])
         reset_in = int(LOGIN_LOCKOUT_SECS - (now - oldest))
         return False, max(reset_in, 0), "username"
@@ -299,7 +311,7 @@ async def create_user(body: dict, user: dict = Depends(require_admin)):
         'password_hash':  hash_password(password),
         'role':           role,
         'must_change_pw': body.get('must_change_pw', True),
-        'created':        datetime.utcnow().isoformat(),
+        'created':        datetime.now(timezone.utc).isoformat(),
     }
     _save_users(users)
     logger.info(f"User created: {username} ({role}) by {user['username']}")

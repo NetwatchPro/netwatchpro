@@ -231,11 +231,11 @@ async def poll_switch(session: 'AOSCXSession') -> Dict[str, Any]:
     Pull all useful data from an AOS-CX switch.
     Uses session._paths for firmware-discovered endpoints.
     """
-    from datetime import datetime
+    from datetime import datetime, timezone
 
     results: Dict[str, Any] = {
         "method":         "aoscx",
-        "polled_at":      datetime.utcnow().isoformat(),
+        "polled_at":      datetime.now(timezone.utc).isoformat(),
         "interfaces":     [],
         "port_summary":   {"up": 0, "down": 0, "total": 0, "errors": 0},
         "vlans":          [],
@@ -700,7 +700,7 @@ class AOSCXCollector:
                             dev = await session.get(Device, device.id)
                             if dev:
                                 dev.status    = "up"
-                                dev.last_seen = datetime.utcnow()
+                                dev.last_seen = datetime.now(timezone.utc)
                                 if not dev.vendor:
                                     dev.vendor = "Aruba"
                                 sys_info = data.get("system", {})

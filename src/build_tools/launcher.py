@@ -23,6 +23,37 @@ else:
 DATA_DIR = Path(os.environ.get('PROGRAMDATA', 'C:/ProgramData')) / 'NetWatch Pro'
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
+
+def _harden_data_dir():
+    """Restrict the data folder to SYSTEM, Administrators, and the current user.
+
+    By default Windows grants the local Users group read access to
+    ProgramData subfolders, which would let any local account copy
+    secret.key + netwatch.db and decrypt stored switch credentials.
+    """
+    if os.name != 'nt':
+        return
+    try:
+        import subprocess, getpass
+        user = getpass.getuser()
+        result = subprocess.run(
+            ['icacls', str(DATA_DIR), '/inheritance:r',
+             '/grant:r',
+             '*S-1-5-18:(OI)(CI)F',        # SYSTEM
+             '*S-1-5-32-544:(OI)(CI)F',    # Administrators (SID — locale-independent)
+             f'{user}:(OI)(CI)F'],         # account running NetWatch
+            capture_output=True, text=True, timeout=15,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+        if result.returncode == 0:
+            logging.getLogger('netwatch.launcher').info('Data folder ACLs hardened (SYSTEM, Administrators, %s)', user)
+        else:
+            logging.getLogger('netwatch.launcher').warning('Could not harden data folder ACLs: %s', (result.stderr or result.stdout).strip())
+    except Exception as e:
+        logging.getLogger('netwatch.launcher').warning('ACL hardening skipped: %s', e)
+
+
+
 # ── Logging ───────────────────────────────────────────────────────────────────
 LOG_FILE = DATA_DIR / 'netwatch.log'
 class _SuppressConnectionReset(logging.Filter):
@@ -49,6 +80,7 @@ logger = logging.getLogger('netwatch.launcher')
 _suppress = _SuppressConnectionReset()
 logging.getLogger('asyncio').addFilter(_suppress)
 logger.info(f"Logging to {LOG_FILE}")
+_harden_data_dir()
 logger.info("NetWatch Pro starting")
 
 PORT = 8000

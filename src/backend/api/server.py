@@ -4,7 +4,7 @@ Minimal FastAPI server — Network management focus.
 Handles devices, credentials, and AOS-CX switch data.
 """
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List
 
 from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect
@@ -131,6 +131,12 @@ def create_app(**collectors) -> FastAPI:
     # ── WebSocket ─────────────────────────────────────────────────────────────
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket):
+        # Require a valid JWT before accepting the connection
+        from backend.auth import decode_token
+        token = ws.query_params.get("token", "")
+        if not token or not decode_token(token):
+            await ws.close(code=4401)
+            return
         await ws_manager.connect(ws)
         logger.info(f"WebSocket client connected. Total: {len(ws_manager._clients)}")
         try:
@@ -198,7 +204,7 @@ def create_app(**collectors) -> FastAPI:
                     continue
                 value = encrypt(value)
             setattr(dev, key, value)
-        dev.updated_at = datetime.utcnow()
+        dev.updated_at = datetime.now(timezone.utc)
         await db.commit()
         return _device_to_dict(dev)
 

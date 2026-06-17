@@ -19,7 +19,7 @@ Unicode True
   !define ASSETS_DIR "assets"
 !endif
 !ifndef LICENSE_FILE
-  !define LICENSE_FILE "..\..\LICENSE.txt"
+  !define LICENSE_FILE "..\..\LICENSE"
 !endif
 
 ; ── Metadata ──────────────────────────────────────────────────────────────────
@@ -252,7 +252,7 @@ Section "Uninstall"
   Delete   "$INSTDIR\.env"
   Delete   "$INSTDIR\.env.example"
   Delete   "$INSTDIR\README.md"
-  Delete   "$INSTDIR\LICENSE.txt"
+  Delete   "$INSTDIR\LICENSE"
   Delete   "$INSTDIR\icon.ico"
   Delete   "$INSTDIR\Uninstall.exe"
   RMDir    "$INSTDIR"
